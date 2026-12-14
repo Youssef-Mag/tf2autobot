@@ -37,6 +37,14 @@ Before you install the bot, there are a few things you will need:
 
 Please refer to the [wiki](https://github.com/idinium96/tf2autobot/wiki) for guidance while setting up the bot. For additional support, please join the [TF2Autobot Discord server](https://discord.gg/4k5tmMkXjB). You can also open an [issue](https://github.com/idinium96/tf2autobot/issues/new/choose).
 
+## MongoDB trade history
+
+TF2Autobot writes one document per priced item in a completed trade to `tester.trades`. Set `MONGODB_URI` in the bot's environment if MongoDB is on a different host. The default is `mongodb://127.0.0.1:27017/tester`. The account needs read and write access to `tester`.
+
+`type` is `buy` for items received by the bot and `sell` for items given. Each document includes the SKU, asset ID when available, bot and partner Steam IDs, offer and trade IDs, acceptance time, and the offer's unit price in keys and metal. `priceRef` uses the recorded key rate. Overpayment is reflected in `offerTotalsScrap` for the whole offer, so count those totals only once per offer.
+
+Pending offers, gifts and payment currency are excluded. A key traded for metal counts as an item when it has its own quote. Trades on hold are recorded upon release. The bot retries failed writes from `files/<account>/pending-trades.json` and uses a stable document ID to prevent duplicate records.
+
 ## Backpack.tf buy orders
 
 With Squeak configured as the custom pricer and the socket enabled, the first valid live price event for a missing SKU adds it to the bot's pricelist. New entries are enabled, autopriced and buy-only with min 0, max 1 and `buyOnBackpack=auto`. This applies to Unusual and non-Unusual items. A paused or pending quote adds the entry immediately. A backpack.tf buy order waits for `isBuying=true` and the usual trading checks.

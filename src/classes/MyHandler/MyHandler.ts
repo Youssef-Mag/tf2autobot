@@ -18,6 +18,8 @@ import { UnknownDictionary } from '../../types/common';
 
 import { accepted, declined, cancelled, acceptEscrow, invalid } from './offer/notify/export-notify';
 import { processAccepted, updateListings, PriceCheckQueue } from './offer/accepted/exportAccepted';
+import { tradeDocuments } from './offer/accepted/tradeDocuments';
+import TradeHistory from '../TradeHistory';
 import processDeclined from './offer/processDeclined';
 import { sendReview } from './offer/review/export-review';
 import { keepMetalSupply, craftDuplicateWeapons, craftClassWeapons } from './utils/export-utils';
@@ -177,6 +179,8 @@ export default class MyHandler extends Handler {
 
     private paths: Paths;
 
+    private readonly tradeHistory: TradeHistory;
+
     get getPaths(): Paths {
         return this.paths;
     }
@@ -210,6 +214,7 @@ export default class MyHandler extends Handler {
         this.autokeys = new Autokeys(bot);
 
         this.paths = genPaths(this.opt.steamAccountName);
+        this.tradeHistory = new TradeHistory(this.paths.files.dir);
 
         PriceCheckQueue.setBot(this.bot);
         PriceCheckQueue.setRequestCheckFn(this.priceSource.requestCheck.bind(this.priceSource));
@@ -233,6 +238,7 @@ export default class MyHandler extends Handler {
     }
 
     onReady(): void {
+        void this.tradeHistory.save();
         log.info(
             `TF2Autobot v${process.env.BOT_VERSION} is ready | ${pluralize(
                 'item',
@@ -380,7 +386,7 @@ export default class MyHandler extends Handler {
         if (this.resetSentSummaryTimeout) clearTimeout(this.resetSentSummaryTimeout);
         if (this.getSchemaTimeout) clearTimeout(this.getSchemaTimeout);
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             if (this.opt.autokeys.enable) {
                 log.debug('Disabling Autokeys and disabling key entry in the pricelist...');
                 this.autokeys
@@ -412,7 +418,7 @@ export default class MyHandler extends Handler {
                     .catch((err: Error) => log.warn('Failed to remove all listings on shutdown: ', err))
                     .finally(() => resolve());
             }
-        });
+        }).finally(() => this.tradeHistory.close());
     }
 
     onLoggedOn(): void {
@@ -2210,6 +2216,14 @@ export default class MyHandler extends Handler {
     }
 
     onTradeOfferChanged(offer: TradeOffer, oldState: number, timeTakenToComplete?: number): void {
+        // Capture asset-specific prices before updateListings can remove their entries.
+        try {
+            const documents = tradeDocuments(this.bot, offer);
+            if (documents.length) void this.tradeHistory.save(documents);
+        } catch (err) {
+            log.warn(`Failed to prepare trade history for offer ${offer.id}`, err);
+        }
+
         // Not sure if it can go from other states to active
         if (oldState === TradeOfferManager.ETradeOfferState['Accepted']) {
             offer.data('switchedState', oldState);

@@ -320,13 +320,17 @@ export default class Pricelist extends EventEmitter {
         }
 
         if (getGenericPrice && !Pricelist.isAssetId(priceKey)) {
-            const genericSku = getGenericPrice ? priceKey.replace(/;u\d+/, '') : null;
+            const genericSku = Pricelist.genericSku(priceKey);
             if (this.hasPrice({ priceKey: genericSku, onlyEnabled: onlyEnabled })) {
                 return this.prices[genericSku];
             }
         }
 
         return null;
+    }
+
+    static genericSku(sku: string): string {
+        return sku.replace(/;u\d+/, '');
     }
 
     getPriceBySkuOrAsset({

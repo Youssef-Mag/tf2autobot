@@ -429,6 +429,33 @@ export default class Inventory {
         this.sheensExceptionNotEmpty = this.sheensExceptionSkus.length > 0;
     }
 
+    static itemSku(
+        item: EconItem,
+        schema: SchemaManager.Schema,
+        options: Options,
+        which: 'our' | 'their' | 'admin'
+    ): string {
+        const isAdmin = which === 'admin';
+        const isNormalizeFestivized = isAdmin ? false : options.normalize.festivized[which];
+        const isNormalizeStrangeAsSecondQuality = isAdmin ? false : options.normalize.strangeAsSecondQuality[which];
+        const isNormalizePainted = isAdmin ? false : options.normalize.painted[which];
+        const isNormalizeCraftNumber = isAdmin ? false : options.normalize.craftNumber[which];
+
+        const { sku, isPainted } = item.getSKU(
+            schema,
+            isNormalizeFestivized,
+            isNormalizeStrangeAsSecondQuality,
+            isNormalizePainted,
+            isNormalizeCraftNumber,
+            this.paintedOptions
+        );
+        return isPainted &&
+            this.paintedExceptionNotEmpty &&
+            this.paintedExceptionSkus.some(exSku => sku.includes(exSku))
+            ? removePaintedPartialSku(sku)
+            : sku;
+    }
+
     private static createDictionary(
         items: EconItem[],
         schema: SchemaManager.Schema,
@@ -437,32 +464,8 @@ export default class Inventory {
         which: 'our' | 'their' | 'admin'
     ): Dict {
         const dict: Dict = {};
-        const isAdmin = which === 'admin';
-        const isNormalizeFestivized = isAdmin ? false : options.normalize.festivized[which];
-        const isNormalizeStrangeAsSecondQuality = isAdmin ? false : options.normalize.strangeAsSecondQuality[which];
-        const isNormalizePainted = isAdmin ? false : options.normalize.painted[which];
-        const isNormalizeCraftNumber = isAdmin ? false : options.normalize.craftNumber[which];
-
         for (const itemx of items) {
-            const getSku = itemx.getSKU(
-                schema,
-                isNormalizeFestivized,
-                isNormalizeStrangeAsSecondQuality,
-                isNormalizePainted,
-                isNormalizeCraftNumber,
-                this.paintedOptions
-            );
-
-            let sku = getSku.sku;
-
-            if (
-                getSku.isPainted &&
-                this.paintedExceptionNotEmpty &&
-                this.paintedExceptionSkus.some(exSku => sku.includes(exSku)) // do like this so ";5" is possible
-            ) {
-                sku = removePaintedPartialSku(sku);
-            }
-
+            const sku = this.itemSku(itemx, schema, options, which);
             const attributes = this.highValue(sku, itemx, schema.paints, strangeParts);
             const attributesCount = Object.keys(attributes).length;
 
