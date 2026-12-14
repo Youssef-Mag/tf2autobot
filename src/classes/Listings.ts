@@ -113,11 +113,14 @@ export default class Listings {
         const invManager = this.bot.inventoryManager;
         const inventory = invManager.getInventory;
 
-        const amountCanBuy = invManager.amountCanTrade({
-            priceKey,
-            tradeIntent: 'buying',
-            getGenericAmount: checkGenerics
-        });
+        const amountCanBuy = match?.canListBuy
+            ? invManager.amountCanTrade({ priceKey, tradeIntent: 'buying', getGenericAmount: checkGenerics })
+            : 0;
+        if (!match?.canListBuy && !isAssetId) {
+            // A queued order may not have a live listing to remove yet.
+            const actions = this.bot.listingManager.actions;
+            actions.create = actions.create.filter(order => order.intent !== 0 || order.sku !== sku);
+        }
         const amountCanSell = invManager.amountCanTrade({
             priceKey,
             tradeIntent: 'selling',
@@ -159,6 +162,7 @@ export default class Listings {
             // Skip the listing if it belongs to an asset AND we are checking a SKU
             if (
                 !isAssetId &&
+                listing.intent === 1 &&
                 this.bot.pricelist.getPrice({
                     priceKey: listing.id.slice('440_'.length),
                     onlyEnabled: true,
@@ -403,6 +407,10 @@ export default class Listings {
                 let priceKeys = Object.keys(pricelist);
                 if (this.bot.options.pricelist.filterCantAfford.enable) {
                     priceKeys = priceKeys.filter(priceKey => {
+                        // Reconcile paused orders even when we have no stock or funds.
+                        if (!pricelist[priceKey].canListBuy) {
+                            return true;
+                        }
                         const amountCanBuy = inventoryManager.amountCanTrade({
                             priceKey: priceKey,
                             tradeIntent: 'buying'

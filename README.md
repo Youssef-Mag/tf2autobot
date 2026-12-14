@@ -37,6 +37,18 @@ Before you install the bot, there are a few things you will need:
 
 Please refer to the [wiki](https://github.com/idinium96/tf2autobot/wiki) for guidance while setting up the bot. For additional support, please join the [TF2Autobot Discord server](https://discord.gg/4k5tmMkXjB). You can also open an [issue](https://github.com/idinium96/tf2autobot/issues/new/choose).
 
+## Backpack.tf buy orders
+
+Use `buyOnBackpack` on an individual pricelist entry with `!add` or `!update`. For example, `!update sku=1196;6&buyOnBackpack=false` withdraws the bot's buy order for Panzer Pants.
+
+| Value | Effect |
+| --- | --- |
+| `auto` (default) | Follow the pricer's `isBuying` flag for autopriced items. Without a flag, keep the last known state or allow orders if none was supplied. |
+| `false` | Remove the buy order and prevent new ones. |
+| `true` | Allow buy orders even when the pricer pauses buying. The bot can advertise the pricer's fallback buy price. |
+
+Use `!update sku=1196;6&buyOnBackpack=auto` to resume automatic control. Enabled status, intent, stock limits and affordability settings still apply. This setting leaves sell listings, direct offers and chat trades unchanged.
+
 ## Common Errors and Frequently Asked Questions (FAQ)
 
 If you run into trouble when running the bot, make sure to head to [Common Errors](https://github.com/idinium96/tf2autobot/wiki/Common-Errors) wiki page to find the possible solutions. If you have any doubts, you can refer to [FAQ](https://github.com/idinium96/tf2autobot/wiki/FAQ) wiki page, which we will be adding more content from time to time!

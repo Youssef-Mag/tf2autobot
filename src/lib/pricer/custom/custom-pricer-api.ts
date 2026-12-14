@@ -13,6 +13,7 @@ export interface CustomPricesResponse {
 
 export interface CustomPricesGetItemPriceResponse extends CustomPricesResponse {
     sku?: string;
+    isBuying?: boolean;
     name?: string;
     currency?: string;
     source?: string;
@@ -29,6 +30,7 @@ export interface CustomPricesGetPricelistResponse extends CustomPricesResponse {
 
 export interface PricesItem {
     sku: string;
+    isBuying?: boolean;
     name: string;
     source: string;
     time: number;
@@ -39,17 +41,6 @@ export interface PricesItem {
 export interface CustomPricesItemMessageEvent {
     type: string;
     data: PricesItem;
-}
-
-export interface CustomPricesGetItemPriceResponse extends CustomPricesResponse {
-    sku?: string;
-    name?: string;
-    currency?: string;
-    source?: string;
-    time?: number;
-    buy?: PricesCurrency;
-    sell?: PricesCurrency;
-    message?: string;
 }
 
 export interface PricesSale {

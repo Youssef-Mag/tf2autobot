@@ -734,6 +734,12 @@ export default class PricelistManagerCommands {
 
         if (params.all === true) {
             //Check for invalid usages first
+            if (params.buyOnBackpack !== undefined) {
+                const errors = validator({ buyOnBackpack: params.buyOnBackpack } as EntryData, 'pricelist');
+                if (errors) {
+                    return this.bot.sendMessage(steamID, '❌ ' + errors.join(', '));
+                }
+            }
             if (!params.withgroup && !params.withoutgroup) {
                 if (typeof params.note === 'object') {
                     return this.bot.sendMessage(
@@ -824,6 +830,10 @@ export default class PricelistManagerCommands {
 
                 if (typeof params.enabled === 'boolean') {
                     entry.enabled = params.enabled;
+                }
+
+                if (params.buyOnBackpack !== undefined) {
+                    entry.buyOnBackpack = params.buyOnBackpack;
                 }
 
                 if (params.group) {
@@ -1644,6 +1654,7 @@ export default class PricelistManagerCommands {
                     ? `${oldEntry.enabled ? '✅' : '❌'} → ${newEntry.enabled ? '✅' : '❌'}`
                     : `${newEntry.enabled ? '✅' : '❌'}`
             }` +
+            `\nBackpack.tf buy orders: ${String(newEntry.buyOnBackpack)}` +
             `\n🔄 Autoprice: ${
                 oldEntry.autoprice !== newEntry.autoprice
                     ? `${oldEntry.autoprice ? '✅' : '❌'} → ${newEntry.autoprice ? '✅' : '❌'}`
@@ -2424,6 +2435,7 @@ function generateAddedReply(bot: Bot, isPremium: boolean, entry: Entry): string 
         `\n🛒 Intent: ${entry.intent === 2 ? 'bank' : entry.intent === 1 ? 'sell' : 'buy'}` +
         `\n📦 Stock: ${amount} | Min: ${entry.min} | Max: ${entry.max}` +
         `\n📋 Enabled: ${entry.enabled ? '✅' : '❌'}` +
+        `\nBackpack.tf buy orders: ${String(entry.buyOnBackpack)}` +
         `\n🔄 Autoprice: ${entry.autoprice ? '✅' : '❌'}` +
         `\n½🔄 isPartialPriced: ${entry.isPartialPriced ? '✅' : '❌'}` +
         (isPremium ? `\n📢 Promoted: ${entry.promoted === 1 ? '✅' : '❌'}` : '') +

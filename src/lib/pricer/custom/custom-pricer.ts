@@ -26,6 +26,7 @@ export default class CustomPricer implements IPricer {
             buy: r.buy ? new Currencies(r.buy) : null,
             sell: r.sell ? new Currencies(r.sell) : null,
             sku: r.sku,
+            isBuying: r.isBuying,
             source: r.source,
             time: r.time
         };
@@ -38,6 +39,7 @@ export default class CustomPricer implements IPricer {
     public parsePricesGetItemPriceResponse(response: CustomPricesGetItemPriceResponse): GetItemPriceResponse {
         return {
             sku: response.sku,
+            isBuying: response.isBuying,
             currency: response.currency,
             source: response.source,
             time: response.time,
@@ -58,6 +60,7 @@ export default class CustomPricer implements IPricer {
             currency: response.currency,
             items: response.items.map(i => ({
                 sku: i.sku,
+                isBuying: i.isBuying,
                 name: i.name,
                 source: i.source,
                 time: i.time,

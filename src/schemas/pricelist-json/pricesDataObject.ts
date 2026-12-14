@@ -1,4 +1,5 @@
 import jsonschema from 'jsonschema';
+import { buyOrderProperties } from './pricelist';
 
 export const pricesDataObject: jsonschema.Schema = {
     id: 'prices-data-object',
@@ -8,6 +9,7 @@ export const pricesDataObject: jsonschema.Schema = {
             {
                 type: 'object',
                 properties: {
+                    ...buyOrderProperties,
                     sku: {
                         type: 'string'
                     },

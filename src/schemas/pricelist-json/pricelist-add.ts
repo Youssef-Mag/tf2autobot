@@ -1,9 +1,11 @@
 import jsonschema from 'jsonschema';
+import { buyOrderProperties } from './pricelist';
 
 export const addSchema: jsonschema.Schema = {
     id: 'pricelist-add',
     type: 'object',
     properties: {
+        ...buyOrderProperties,
         sku: {
             // sku of the item
             type: 'string'
