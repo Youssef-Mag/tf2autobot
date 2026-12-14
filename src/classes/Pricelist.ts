@@ -1209,7 +1209,6 @@ export default class Pricelist extends EventEmitter {
             entry = this.prepareNewEntry({
                 ...Entry.defaults,
                 sku,
-                intent: 0,
                 autoprice: true,
                 // An initial quote can arrive before Squeak has evaluated the market.
                 isBuying: quote.isBuying ?? false,
