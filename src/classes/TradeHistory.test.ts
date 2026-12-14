@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, readdirSync, rmdirSync, unlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { Collection, MongoClient } from 'mongodb';
+import { Collection, MongoBulkWriteError, MongoClient } from 'mongodb';
+import log from '../lib/logger';
 import TradeOfferManager, { TradeOffer } from '@tf2autobot/tradeoffer-manager';
 import type Bot from './Bot';
 import { DEFAULTS } from './Options';
@@ -108,15 +109,20 @@ it('restores pending writes after restart and upserts by stable ID', async () =>
     const directory = mkdtempSync(path.join(tmpdir(), 'tf2-trades-'));
     const file = path.join(directory, 'pending-trades.json');
     const docs = tradeDocuments(bot, trade().offer);
-    const write = vi
-        .spyOn(Collection.prototype, 'bulkWrite')
-        .mockRejectedValueOnce(new Error('offline'))
-        .mockResolvedValue(undefined);
+    const error = Object.assign(Object.create(MongoBulkWriteError.prototype) as MongoBulkWriteError, {
+        message: 'mongodb://username:secret@example.org',
+        writeErrors: [{ code: 13, errmsg: 'private trade contents' }],
+        codeName: 'Unauthorized'
+    });
+    const write = vi.spyOn(Collection.prototype, 'bulkWrite').mockRejectedValueOnce(error).mockResolvedValue(undefined);
     const db = vi.spyOn(MongoClient.prototype, 'db');
     const first = new TradeHistory(directory);
     const restarted = new TradeHistory(directory);
     try {
         await first.save(docs);
+        expect(log.warn).toHaveBeenCalledWith(
+            'Trade history save failed while writing tester.trades (MongoBulkWriteError, code 13, Unauthorized). 3 item(s) pending.'
+        );
         await first.close();
         expect(existsSync(file)).toBe(true);
         await restarted.save();
