@@ -1,9 +1,15 @@
 import jsonschema from 'jsonschema';
 
+export const buyOrderProperties: Record<string, jsonschema.Schema> = {
+    buyOnBackpack: { enum: [true, false, 'auto'] },
+    isBuying: { type: 'boolean' }
+};
+
 export const pricelistSchema: jsonschema.Schema = {
     id: 'pricelist',
     type: 'object',
     properties: {
+        ...buyOrderProperties,
         sku: {
             type: 'string'
         },

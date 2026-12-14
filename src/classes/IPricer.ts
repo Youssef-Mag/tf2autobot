@@ -42,6 +42,7 @@ export interface GetPricelistResponse {
 
 export interface Item {
     sku: string;
+    isBuying?: boolean;
     source: string;
     time: number;
     buy: Currencies | null;
@@ -57,6 +58,7 @@ export interface Links {
 
 export interface GetItemPriceResponse {
     sku?: string;
+    isBuying?: boolean;
     currency?: string;
     source?: string;
     time?: number;

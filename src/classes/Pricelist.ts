@@ -8,6 +8,7 @@ import Options from './Options';
 import Bot from './Bot';
 import log from '../lib/logger';
 import validator from '../lib/validator';
+import testPriceKey from '../lib/tools/testPriceKey';
 import { sendWebHookPriceUpdateV1, sendAlert, sendFailedPriceUpdate } from './DiscordWebhook/export';
 import IPricer, { GetItemPriceResponse, Item } from './IPricer';
 import * as timersPromises from 'timers/promises';
@@ -20,6 +21,8 @@ export enum PricelistChangedSource {
 
 export interface EntryData {
     sku: string;
+    buyOnBackpack?: boolean | 'auto';
+    isBuying?: boolean;
     id?: string;
     enabled: boolean;
     autoprice: boolean;
@@ -36,7 +39,13 @@ export interface EntryData {
 }
 
 export class Entry implements EntryData {
+    static readonly defaults = { enabled: true, min: 0, max: 1, intent: 2 } as const;
+
     sku: string;
+
+    buyOnBackpack: boolean | 'auto';
+
+    isBuying?: boolean;
 
     id?: string;
 
@@ -68,6 +77,8 @@ export class Entry implements EntryData {
 
     private constructor(entry: EntryData, name: string) {
         this.sku = entry.sku;
+        this.buyOnBackpack = entry.buyOnBackpack ?? 'auto';
+        this.updateBuyingState(entry.isBuying);
 
         if (entry.id) {
             this.id = entry.id;
@@ -136,6 +147,19 @@ export class Entry implements EntryData {
         }
     }
 
+    updateBuyingState(isBuying?: boolean): boolean {
+        if (typeof isBuying !== 'boolean' || this.isBuying === isBuying) {
+            return false;
+        }
+        this.isBuying = isBuying;
+        return true;
+    }
+
+    get canListBuy(): boolean {
+        const allowed = this.buyOnBackpack === 'auto' ? !this.autoprice || this.isBuying !== false : this.buyOnBackpack;
+        return this.enabled && this.intent !== 1 && allowed;
+    }
+
     clone(): Entry {
         return new Entry(this.getJSON(), this.name);
     }
@@ -152,6 +176,8 @@ export class Entry implements EntryData {
     getJSON(): EntryData {
         const obj = {
             sku: this.sku,
+            buyOnBackpack: this.buyOnBackpack,
+            isBuying: this.isBuying,
             enabled: this.enabled,
             autoprice: this.autoprice,
             min: this.min,
@@ -419,8 +445,6 @@ export default class Pricelist extends EventEmitter {
     }
 
     private async validateEntry(entry: Entry, src: PricelistChangedSource, isBulk: boolean): Promise<void> {
-        const keyPrices = this.getKeyPrices;
-
         if (entry.autoprice && !entry.isPartialPriced && !isBulk) {
             // skip this part if autoprice is false and/or isPartialPriced is true
             let price: GetItemPriceResponse;
@@ -472,6 +496,7 @@ export default class Pricelist extends EventEmitter {
             entry.buy = newPrices.buy;
             entry.sell = newPrices.sell;
             entry.time = price.time;
+            entry.updateBuyingState(price.isBuying);
         } else if (isBulk) {
             if (entry.autoprice) {
                 const item = this.transformedPricelistForBulk[entry.sku];
@@ -510,14 +535,20 @@ export default class Pricelist extends EventEmitter {
                 entry.buy = newPrices.buy;
                 entry.sell = newPrices.sell;
                 entry.time = item.time;
+                entry.updateBuyingState(item.isBuying);
             }
         }
 
+        this.validatePrices(entry, src);
+    }
+
+    private validatePrices(entry: Entry, src: PricelistChangedSource): void {
         if (!entry.hasPrice()) {
             throw new Error('Pricelist entry does not have a price');
         }
 
         if (entry.intent !== 0 || entry.sku === '5021;6') {
+            const keyPrices = this.getKeyPrices;
             if (entry.buy.toValue(keyPrices.buy.metal) >= entry.sell.toValue(keyPrices.sell.metal)) {
                 throw new Error('Sell must be higher than buy');
             }
@@ -568,6 +599,23 @@ export default class Pricelist extends EventEmitter {
         pricerItems?: Item[];
         isLast?: boolean;
     }): Promise<Entry> {
+        const entry = this.prepareNewEntry(entryData);
+
+        if (isBulk && pricerItems !== null && this.transformedPricelistForBulk === undefined) {
+            this.transformedPricelistForBulk = Pricelist.transformPricesFromPricer(pricerItems);
+        }
+
+        await this.validateEntry(entry, src, isBulk);
+        this.insertEntry(entry, emitChange);
+
+        if (isBulk && isLast) {
+            this.transformedPricelistForBulk = undefined;
+        }
+
+        return entry;
+    }
+
+    private prepareNewEntry(entryData: EntryData): Entry {
         const errors = validator(entryData, 'pricelist-add');
 
         if (errors !== null) {
@@ -596,14 +644,10 @@ export default class Pricelist extends EventEmitter {
             throw new Error(`Item with sku ${entryData.sku} does not exist.`);
         }
 
-        const entry = Entry.fromData(entryData, this.schema);
+        return Entry.fromData(entryData, this.schema);
+    }
 
-        if (isBulk && pricerItems !== null && this.transformedPricelistForBulk === undefined) {
-            this.transformedPricelistForBulk = Pricelist.transformPricesFromPricer(pricerItems);
-        }
-
-        await this.validateEntry(entry, src, isBulk);
-        // Add new price
+    private insertEntry(entry: Entry, emitChange: boolean): void {
         const priceKey = entry.id ?? entry.sku;
         this.prices[priceKey] = entry;
         const isAssetid = Pricelist.isAssetId(priceKey);
@@ -616,15 +660,9 @@ export default class Pricelist extends EventEmitter {
             }
         }
 
-        if (isBulk && isLast) {
-            this.transformedPricelistForBulk = undefined;
-        }
-
         if (isAssetid) {
             this.cacheAssetidInPricelist();
         }
-
-        return entry;
     }
 
     async updatePrice({
@@ -664,7 +702,16 @@ export default class Pricelist extends EventEmitter {
             }
         }
 
-        const entry = Entry.fromData(entryData, this.schema);
+        // Trade handlers and Autokeys can rebuild an entry with only the trading fields.
+        const previous = this.prices[priceKey];
+        const entry = Entry.fromData(
+            {
+                ...entryData,
+                buyOnBackpack: entryData.buyOnBackpack ?? previous?.buyOnBackpack,
+                isBuying: previous?.isBuying ?? entryData.isBuying
+            },
+            this.schema
+        );
 
         if (isBulk && pricerItems !== null && this.transformedPricelistForBulk === undefined) {
             this.transformedPricelistForBulk = Pricelist.transformPricesFromPricer(pricerItems);
@@ -885,7 +932,9 @@ export default class Pricelist extends EventEmitter {
                 }
 
                 const old = this.getOld;
-                if (Object.keys(old).length === 0) {
+                // A custom pricer can pause buying while cached prices are still fresh.
+                const syncBuying = this.isUseCustomPricer && Object.values(this.prices).some(entry => entry.autoprice);
+                if (Object.keys(old).length === 0 && !syncBuying) {
                     return;
                 }
 
@@ -1022,20 +1071,18 @@ export default class Pricelist extends EventEmitter {
             const excludedSKU = ['5021;6'].concat(ppu.excludeSKU);
             const keyPrice = this.getKeyPrice.metal;
 
-            for (const sku in old) {
-                if (!Object.prototype.hasOwnProperty.call(old, sku)) {
-                    continue;
-                }
-
-                const currPrice = old[sku];
+            for (const [sku, currPrice] of Object.entries(this.prices)) {
                 if (currPrice.autoprice !== true) {
                     continue;
                 }
 
                 if (transformedPrices[sku]) {
                     const newestPrice = transformedPrices[sku];
+                    if (currPrice.updateBuyingState(newestPrice.isBuying)) {
+                        pricesChanged = true;
+                    }
                     // Found matching items
-                    if (currPrice.time >= newestPrice.time) {
+                    if (!old[sku] || currPrice.time >= newestPrice.time) {
                         continue;
                     }
 
@@ -1152,9 +1199,42 @@ export default class Pricelist extends EventEmitter {
         );
     }
 
+    private addLiveItem(sku: string, quote: GetItemPriceResponse): void {
+        if (!this.isUseCustomPricer || (quote.source !== 'bptf' && typeof quote.isBuying !== 'boolean')) {
+            return;
+        }
+
+        let entry: Entry;
+        try {
+            entry = this.prepareNewEntry({
+                ...Entry.defaults,
+                sku,
+                intent: 0,
+                autoprice: true,
+                // An initial quote can arrive before Squeak has evaluated the market.
+                isBuying: quote.isBuying ?? false,
+                buy: quote.buy?.toJSON(),
+                sell: quote.sell?.toJSON()
+            });
+            this.validatePrices(entry, PricelistChangedSource.Other);
+        } catch (err) {
+            log.warn(`Skipping invalid Squeak item ${sku}`, err);
+            return;
+        }
+        entry.time = quote.time;
+        this.insertEntry(entry, true);
+    }
+
     private handlePriceChange(data: GetItemPriceResponse): void {
+        if (typeof data.sku !== 'string' || Pricelist.isAssetId(data.sku) || !testPriceKey(data.sku)) {
+            return;
+        }
         const standardizeSku = SKU.fromObject(SKU.fromString(data.sku));
         const match = this.getPrice({ priceKey: standardizeSku });
+        if (!match && standardizeSku !== '5021;6') {
+            this.addLiveItem(standardizeSku, data);
+            return;
+        }
         const opt = this.bot.options;
         const dw = opt.discordWebhook.priceUpdate;
         const isDwEnabled = dw.enable && dw.url !== '';
@@ -1244,8 +1324,11 @@ export default class Pricelist extends EventEmitter {
             const buyChangesValue = Math.round(newBuyValue - oldBuyValue);
             const sellChangesValue = Math.round(newSellValue - oldSellValue);
 
+            const buyingStateChanged = match.updateBuyingState(data.isBuying);
             if (buyChangesValue === 0 && sellChangesValue === 0) {
-                // Ignore
+                if (buyingStateChanged) {
+                    this.priceChanged(match.sku, match);
+                }
                 return;
             }
 
@@ -1343,7 +1426,7 @@ export default class Pricelist extends EventEmitter {
                 }
             }
 
-            if (pricesChanged) {
+            if (pricesChanged || buyingStateChanged) {
                 this.priceChanged(match.sku, match);
             }
 

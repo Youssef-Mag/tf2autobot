@@ -1,4 +1,5 @@
 import Currencies from '@tf2autobot/tf2-currencies';
+import log from '../../logger';
 import CustomPricerSocketManager from './custom-pricer-socket-manager';
 import IPricer, {
     GetItemPriceResponse,
@@ -26,6 +27,7 @@ export default class CustomPricer implements IPricer {
             buy: r.buy ? new Currencies(r.buy) : null,
             sell: r.sell ? new Currencies(r.sell) : null,
             sku: r.sku,
+            isBuying: r.isBuying,
             source: r.source,
             time: r.time
         };
@@ -38,6 +40,7 @@ export default class CustomPricer implements IPricer {
     public parsePricesGetItemPriceResponse(response: CustomPricesGetItemPriceResponse): GetItemPriceResponse {
         return {
             sku: response.sku,
+            isBuying: response.isBuying,
             currency: response.currency,
             source: response.source,
             time: response.time,
@@ -58,6 +61,7 @@ export default class CustomPricer implements IPricer {
             currency: response.currency,
             items: response.items.map(i => ({
                 sku: i.sku,
+                isBuying: i.isBuying,
                 name: i.name,
                 source: i.source,
                 time: i.time,
@@ -95,7 +99,13 @@ export default class CustomPricer implements IPricer {
 
     bindHandlePriceEvent(onPriceChange: (item: GetItemPriceResponse) => void): void {
         this.socketManager.on('price', (data: CustomPricesGetItemPriceResponse) => {
-            const item = this.parsePricesGetItemPriceResponse(data);
+            let item: GetItemPriceResponse;
+            try {
+                item = this.parsePricesGetItemPriceResponse(data);
+            } catch (err) {
+                log.warn('Skipping malformed custom price event', err);
+                return;
+            }
             onPriceChange(item);
         });
     }
