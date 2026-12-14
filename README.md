@@ -41,7 +41,9 @@ Please refer to the [wiki](https://github.com/idinium96/tf2autobot/wiki) for gui
 
 With Squeak configured as the custom pricer and the socket enabled, the first valid live price event for a missing SKU adds it to the bot's pricelist. New Unusual and non-Unusual entries are enabled and autopriced with bank intent (`intent=2`), min 0, max 1 and `buyOnBackpack=auto`. The bot can buy one when empty and sell it when stocked. A paused or pending quote adds the entry immediately. A backpack.tf buy order waits for `isBuying=true` and the usual trading checks.
 
-Startup price lists do not import missing items. The key follows the bot's existing key management. Existing entries retain their settings. To keep an item off the market, disable its entry or set `buyOnBackpack=false`. Deleting it allows the next live update to add it again.
+Startup price lists do not import missing items. Live updates preserve existing intents. When a completed trade increases stock for an enabled buy-only SKU, the bot switches it to bank if its sell price exceeds its buy price. This preserves its prices, stock limits and backpack.tf override. Keys, metal, weapons used as currency and items held for high value keep their existing handling.
+
+Disable the entry to stop both buying and selling. Set `buyOnBackpack=false` to stop only backpack.tf buy orders. Deleting an entry allows the next live update to add it again.
 
 Use `buyOnBackpack` on an individual pricelist entry with `!add` or `!update`. For example, `!update sku=1196;6&buyOnBackpack=false` withdraws the bot's buy order for Panzer Pants.
 
