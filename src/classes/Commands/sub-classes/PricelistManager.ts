@@ -17,6 +17,24 @@ import { testPriceKey } from '../../../lib/tools/export';
 import IPricer from '../../IPricer';
 import { Currency } from 'src/types/TeamFortress2';
 
+function applyEntryDefaults(params: UnknownDictionaryKnownValues): void {
+    for (const [key, value] of Object.entries(Entry.defaults)) {
+        if (params[key] === undefined) {
+            params[key] = value;
+        }
+    }
+    normalizeIntent(params);
+}
+
+function normalizeIntent(params: UnknownDictionaryKnownValues): void {
+    if (typeof params.intent === 'string') {
+        const intent = ['buy', 'sell', 'bank'].indexOf(params.intent.toLowerCase());
+        if (intent !== -1) {
+            params.intent = intent;
+        }
+    }
+}
+
 // Pricelist manager
 
 export default class PricelistManagerCommands {
@@ -35,27 +53,7 @@ export default class PricelistManagerCommands {
 
     async addCommand(steamID: SteamID, message: string): Promise<void> {
         const params = CommandParser.parseParams(CommandParser.removeCommand(removeLinkProtocol(message)));
-        if (params.enabled === undefined) {
-            params.enabled = true;
-        }
-
-        if (params.min === undefined) {
-            params.min = 0;
-        }
-
-        if (params.max === undefined) {
-            params.max = 1;
-        }
-
-        if (params.intent === undefined) {
-            params.intent = 2;
-        } else if (typeof params.intent === 'string') {
-            const intent = ['buy', 'sell', 'bank'].indexOf(params.intent.toLowerCase());
-
-            if (intent !== -1) {
-                params.intent = intent;
-            }
-        }
+        applyEntryDefaults(params);
 
         if (typeof params.buy === 'object') {
             params.buy.keys = params.buy.keys || 0;
@@ -280,27 +278,7 @@ export default class PricelistManagerCommands {
                 }
             }
 
-            if (params.enabled === undefined) {
-                params.enabled = true;
-            }
-
-            if (params.min === undefined) {
-                params.min = 0;
-            }
-
-            if (params.max === undefined) {
-                params.max = 1;
-            }
-
-            if (params.intent === undefined) {
-                params.intent = 2;
-            } else if (typeof params.intent === 'string') {
-                const intent = ['buy', 'sell', 'bank'].indexOf(params.intent.toLowerCase());
-
-                if (intent !== -1) {
-                    params.intent = intent;
-                }
-            }
+            applyEntryDefaults(params);
 
             if (typeof params.buy === 'object') {
                 params.buy.keys = params.buy.keys || 0;
@@ -553,27 +531,7 @@ export default class PricelistManagerCommands {
             this.bot.sendMessage(steamID, `⏳ Adding all items with default settings...`);
         }
 
-        if (params.enabled === undefined) {
-            params.enabled = true;
-        }
-
-        if (params.min === undefined) {
-            params.min = 0;
-        }
-
-        if (params.max === undefined) {
-            params.max = 1;
-        }
-
-        if (params.intent === undefined) {
-            params.intent = 2;
-        } else if (typeof params.intent === 'string') {
-            const intent = ['buy', 'sell', 'bank'].indexOf(params.intent.toLowerCase());
-
-            if (intent !== -1) {
-                params.intent = intent;
-            }
-        }
+        applyEntryDefaults(params);
 
         if (typeof params.buy === 'object') {
             params.buy.keys = params.buy.keys || 0;
@@ -724,13 +682,7 @@ export default class PricelistManagerCommands {
             return this.bot.sendMessage(steamID, `❌ Cannot update "isPartialPriced" parameter to true!`);
         }
 
-        if (typeof params.intent === 'string') {
-            const intent = ['buy', 'sell', 'bank'].indexOf(params.intent.toLowerCase());
-
-            if (intent !== -1) {
-                params.intent = intent;
-            }
-        }
+        normalizeIntent(params);
 
         if (params.all === true) {
             //Check for invalid usages first
@@ -1312,13 +1264,7 @@ export default class PricelistManagerCommands {
                 continue;
             }
 
-            if (typeof params.intent === 'string') {
-                const intent = ['buy', 'sell', 'bank'].indexOf(params.intent.toLowerCase());
-
-                if (intent !== -1) {
-                    params.intent = intent;
-                }
-            }
+            normalizeIntent(params);
 
             if (params.resetgroup) {
                 // if resetgroup (when sending "!update item=<itemName>&resetgroup=true") is defined,
@@ -2302,12 +2248,7 @@ export default class PricelistManagerCommands {
         }
 
         if (params.intent !== undefined) {
-            if (typeof params.intent === 'string') {
-                const intent = ['buy', 'sell', 'bank'].indexOf(params.intent.toLowerCase());
-                if (intent !== -1) {
-                    params.intent = intent;
-                }
-            }
+            normalizeIntent(params);
 
             if (typeof params.intent !== 'number' || params.intent < 0) {
                 return this.bot.sendMessage(

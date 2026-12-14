@@ -38,6 +38,8 @@ export interface EntryData {
 }
 
 export class Entry implements EntryData {
+    static readonly defaults = { enabled: true, min: 0, max: 1, intent: 2 } as const;
+
     sku: string;
 
     buyOnBackpack: boolean | 'auto';
@@ -442,8 +444,6 @@ export default class Pricelist extends EventEmitter {
     }
 
     private async validateEntry(entry: Entry, src: PricelistChangedSource, isBulk: boolean): Promise<void> {
-        const keyPrices = this.getKeyPrices;
-
         if (entry.autoprice && !entry.isPartialPriced && !isBulk) {
             // skip this part if autoprice is false and/or isPartialPriced is true
             let price: GetItemPriceResponse;
@@ -538,11 +538,16 @@ export default class Pricelist extends EventEmitter {
             }
         }
 
+        this.validatePrices(entry, src);
+    }
+
+    private validatePrices(entry: Entry, src: PricelistChangedSource): void {
         if (!entry.hasPrice()) {
             throw new Error('Pricelist entry does not have a price');
         }
 
         if (entry.intent !== 0 || entry.sku === '5021;6') {
+            const keyPrices = this.getKeyPrices;
             if (entry.buy.toValue(keyPrices.buy.metal) >= entry.sell.toValue(keyPrices.sell.metal)) {
                 throw new Error('Sell must be higher than buy');
             }
@@ -593,6 +598,23 @@ export default class Pricelist extends EventEmitter {
         pricerItems?: Item[];
         isLast?: boolean;
     }): Promise<Entry> {
+        const entry = this.prepareNewEntry(entryData);
+
+        if (isBulk && pricerItems !== null && this.transformedPricelistForBulk === undefined) {
+            this.transformedPricelistForBulk = Pricelist.transformPricesFromPricer(pricerItems);
+        }
+
+        await this.validateEntry(entry, src, isBulk);
+        this.insertEntry(entry, emitChange);
+
+        if (isBulk && isLast) {
+            this.transformedPricelistForBulk = undefined;
+        }
+
+        return entry;
+    }
+
+    private prepareNewEntry(entryData: EntryData): Entry {
         const errors = validator(entryData, 'pricelist-add');
 
         if (errors !== null) {
@@ -621,14 +643,10 @@ export default class Pricelist extends EventEmitter {
             throw new Error(`Item with sku ${entryData.sku} does not exist.`);
         }
 
-        const entry = Entry.fromData(entryData, this.schema);
+        return Entry.fromData(entryData, this.schema);
+    }
 
-        if (isBulk && pricerItems !== null && this.transformedPricelistForBulk === undefined) {
-            this.transformedPricelistForBulk = Pricelist.transformPricesFromPricer(pricerItems);
-        }
-
-        await this.validateEntry(entry, src, isBulk);
-        // Add new price
+    private insertEntry(entry: Entry, emitChange: boolean): void {
         const priceKey = entry.id ?? entry.sku;
         this.prices[priceKey] = entry;
         const isAssetid = Pricelist.isAssetId(priceKey);
@@ -641,15 +659,9 @@ export default class Pricelist extends EventEmitter {
             }
         }
 
-        if (isBulk && isLast) {
-            this.transformedPricelistForBulk = undefined;
-        }
-
         if (isAssetid) {
             this.cacheAssetidInPricelist();
         }
-
-        return entry;
     }
 
     async updatePrice({
