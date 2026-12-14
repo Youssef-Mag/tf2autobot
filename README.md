@@ -39,6 +39,10 @@ Please refer to the [wiki](https://github.com/idinium96/tf2autobot/wiki) for gui
 
 ## Backpack.tf buy orders
 
+With Squeak configured as the custom pricer and the socket enabled, the first valid live price event for a missing SKU adds it to the bot's pricelist. New entries are enabled, autopriced and buy-only with min 0, max 1 and `buyOnBackpack=auto`. This applies to Unusual and non-Unusual items. A paused or pending quote adds the entry immediately. A backpack.tf buy order waits for `isBuying=true` and the usual trading checks.
+
+Startup price lists do not import missing items. The key follows the bot's existing key management. Existing entries retain their settings. To keep an item off the market, disable its entry or set `buyOnBackpack=false`. Deleting it allows the next live update to add it again.
+
 Use `buyOnBackpack` on an individual pricelist entry with `!add` or `!update`. For example, `!update sku=1196;6&buyOnBackpack=false` withdraws the bot's buy order for Panzer Pants.
 
 | Value | Effect |

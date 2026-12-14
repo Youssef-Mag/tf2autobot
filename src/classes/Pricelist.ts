@@ -8,6 +8,7 @@ import Options from './Options';
 import Bot from './Bot';
 import log from '../lib/logger';
 import validator from '../lib/validator';
+import testPriceKey from '../lib/tools/testPriceKey';
 import { sendWebHookPriceUpdateV1, sendAlert, sendFailedPriceUpdate } from './DiscordWebhook/export';
 import IPricer, { GetItemPriceResponse, Item } from './IPricer';
 import * as timersPromises from 'timers/promises';
@@ -1198,9 +1199,42 @@ export default class Pricelist extends EventEmitter {
         );
     }
 
+    private addLiveItem(sku: string, quote: GetItemPriceResponse): void {
+        if (!this.isUseCustomPricer || (quote.source !== 'bptf' && typeof quote.isBuying !== 'boolean')) {
+            return;
+        }
+
+        let entry: Entry;
+        try {
+            entry = this.prepareNewEntry({
+                ...Entry.defaults,
+                sku,
+                intent: 0,
+                autoprice: true,
+                // An initial quote can arrive before Squeak has evaluated the market.
+                isBuying: quote.isBuying ?? false,
+                buy: quote.buy?.toJSON(),
+                sell: quote.sell?.toJSON()
+            });
+            this.validatePrices(entry, PricelistChangedSource.Other);
+        } catch (err) {
+            log.warn(`Skipping invalid Squeak item ${sku}`, err);
+            return;
+        }
+        entry.time = quote.time;
+        this.insertEntry(entry, true);
+    }
+
     private handlePriceChange(data: GetItemPriceResponse): void {
+        if (typeof data.sku !== 'string' || Pricelist.isAssetId(data.sku) || !testPriceKey(data.sku)) {
+            return;
+        }
         const standardizeSku = SKU.fromObject(SKU.fromString(data.sku));
         const match = this.getPrice({ priceKey: standardizeSku });
+        if (!match && standardizeSku !== '5021;6') {
+            this.addLiveItem(standardizeSku, data);
+            return;
+        }
         const opt = this.bot.options;
         const dw = opt.discordWebhook.priceUpdate;
         const isDwEnabled = dw.enable && dw.url !== '';

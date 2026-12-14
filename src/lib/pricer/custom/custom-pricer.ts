@@ -1,4 +1,5 @@
 import Currencies from '@tf2autobot/tf2-currencies';
+import log from '../../logger';
 import CustomPricerSocketManager from './custom-pricer-socket-manager';
 import IPricer, {
     GetItemPriceResponse,
@@ -98,7 +99,13 @@ export default class CustomPricer implements IPricer {
 
     bindHandlePriceEvent(onPriceChange: (item: GetItemPriceResponse) => void): void {
         this.socketManager.on('price', (data: CustomPricesGetItemPriceResponse) => {
-            const item = this.parsePricesGetItemPriceResponse(data);
+            let item: GetItemPriceResponse;
+            try {
+                item = this.parsePricesGetItemPriceResponse(data);
+            } catch (err) {
+                log.warn('Skipping malformed custom price event', err);
+                return;
+            }
             onPriceChange(item);
         });
     }
