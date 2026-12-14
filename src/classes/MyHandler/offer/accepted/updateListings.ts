@@ -621,6 +621,9 @@ export default function updateListings(
                     if (isPricecheckRequestEnabled) addToQ(priceKey, isNotPure, existsInPricelist);
                 });
         } else {
+            if (diff[priceKey] > 0 && isNotPureOrWeapons && priceKey !== '5021;6' && !isAssetId) {
+                bot.pricelist.bankReceivedItem(priceKey);
+            }
             if (isPricecheckRequestEnabled && !isAssetId) addToQ(priceKey, isNotPure, existsInPricelist);
         }
 

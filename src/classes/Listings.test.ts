@@ -1,9 +1,13 @@
 import { expect, it, vi } from 'vitest';
 import type SchemaManager from '@tf2autobot/tf2-schema';
+import type { TradeOffer } from '@tf2autobot/tradeoffer-manager';
 import type Bot from './Bot';
+import type Inventory from './Inventory';
+import InventoryManager from './InventoryManager';
 import { DEFAULTS } from './Options';
 import Pricelist, { Entry, EntryData } from './Pricelist';
 import Listings from './Listings';
+import updateListings from './MyHandler/offer/accepted/updateListings';
 import CommandParser from './CommandParser';
 import CustomPricer from '../lib/pricer/custom/custom-pricer';
 import CustomPricerApi from '../lib/pricer/custom/custom-pricer-api';
@@ -96,18 +100,16 @@ function socketFixture(customPricerUrl = 'http://localhost') {
     const createListing = vi.fn();
     const bot = {
         options,
-        listingManager: { actions: { create: [] }, createListing, findListings: () => [], listings: [] },
-        inventoryManager: {
-            amountCanTrade: () => 1,
-            getInventory: { findBySKU: () => [], getAmount: () => 0 }
-        }
+        listingManager: { actions: { create: [] }, createListing, findListings: () => [], listings: [] }
     } as unknown as Bot;
     const prices = new Pricelist(pricer, schema, options, bot);
-    Object.assign(bot, { pricelist: prices });
+    const assets: string[] = [];
+    const inventory = { findBySKU: () => assets, getAmount: () => assets.length, getItems: {} } as unknown as Inventory;
+    Object.assign(bot, { pricelist: prices, inventoryManager: new InventoryManager(prices, inventory) });
     prices.init();
     const onPrice = bind.mock.calls[0][1];
     bind.mockRestore();
-    return { prices, getPrice, quote, bot, createListing, onPrice };
+    return { prices, getPrice, quote, bot, createListing, onPrice, assets };
 }
 
 it('syncs buying on startup and reconciles a live state change with identical prices', async () => {
@@ -132,8 +134,8 @@ it('syncs buying on startup and reconciles a live state change with identical pr
     expect(reconcile).toHaveBeenCalledTimes(2);
 });
 
-it('imports a paused live quote once and starts advertising when buying resumes', async () => {
-    const { prices, bot, getPrice, quote, createListing, onPrice } = socketFixture();
+it('banks a new live item, buying when empty and selling when stocked', async () => {
+    const { prices, bot, getPrice, quote, createListing, onPrice, assets } = socketFixture();
     await prices.setupPricelist();
     const saved = vi.fn();
     prices.on('pricelist', saved);
@@ -148,7 +150,7 @@ it('imports a paused live quote once and starts advertising when buying resumes'
         autoprice: true,
         min: 0,
         max: 1,
-        intent: 0,
+        intent: 2,
         buyOnBackpack: 'auto',
         isBuying: false,
         buy: quote.buy,
@@ -161,19 +163,79 @@ it('imports a paused live quote once and starts advertising when buying resumes'
     expect(getPrice).toHaveBeenCalledExactlyOnceWith('5021;6');
     onPrice({ ...quote, isBuying: true });
     expect(createListing).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ intent: 0, sku }));
+    assets.push('123');
+    createListing.mockClear();
+    listings.checkByPriceKey({ priceKey: sku });
+    expect(createListing).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ intent: 1, id: '123', currencies: quote.sell })
+    );
+});
+
+function completeTrade(bot: Bot, diff: Record<string, number>): void {
+    const offer = { getDiff: () => diff, data: () => ({ our: {}, their: {} }) } as unknown as TradeOffer;
+    Object.assign(bot, { craftWeapons: ['0;6'], uncraftWeapons: [], isAdmin: () => false });
+    bot.options.miscSettings = { ...DEFAULTS.miscSettings, pricecheckAfterTrade: { enable: false } };
+    updateListings(offer, bot, schema, { isDisableSKU: [], theirItems: [], items: {} });
+}
+
+it('banks an existing buy-only item on receipt and lists it for sale even with buying paused', async () => {
+    const { prices, bot, assets, createListing, getPrice } = socketFixture();
+    await prices.setupPricelist();
+    const original = Entry.fromData(
+        { ...data, intent: 0, isBuying: false, buyOnBackpack: false, group: 'taunts' },
+        schema
+    );
+    prices.setNewPricelist({ [sku]: original });
+    const saved = vi.fn();
+    prices.on('pricelist', saved);
+    const listings = new Listings(bot);
+    prices.on('price', (priceKey: string) => listings.checkByPriceKey({ priceKey }));
+    assets.push('456');
+    completeTrade(bot, { [sku]: 1 });
+    completeTrade(bot, { [sku]: 1 });
+    const entry = prices.getPrice({ priceKey: sku });
+    expect(entry.getJSON()).toEqual({ ...original.getJSON(), intent: 2 });
+    expect(saved).toHaveBeenCalledExactlyOnceWith({ [sku]: entry });
+    expect(createListing).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ intent: 1, id: '456' }));
+    expect(getPrice).toHaveBeenCalledExactlyOnceWith('5021;6');
+});
+
+it.each([
+    { reason: 'outgoing', delta: -1, fields: {} },
+    { reason: 'unchanged stock', delta: 0, fields: {} },
+    { reason: 'disabled', delta: 1, fields: { enabled: false } },
+    { reason: 'sell-only', delta: 1, fields: { intent: 1 as const } },
+    { reason: 'invalid sell price', delta: 1, fields: { sell: data.buy } },
+    { reason: 'key', delta: 1, fields: { sku: '5021;6' } },
+    { reason: 'metal', delta: 1, fields: { sku: '5002;6' } },
+    { reason: 'weapon used as currency', delta: 1, fields: { sku: '0;6' } }
+])('preserves trade intent for $reason', async ({ delta, fields }) => {
+    const { prices, bot } = socketFixture();
+    await prices.setupPricelist();
+    const entry = Entry.fromData({ ...data, intent: 0, ...fields }, schema);
+    const before = entry.getJSON();
+    prices.setNewPricelist({ [entry.sku]: entry });
+    const changed = vi.fn();
+    prices.on('price', changed);
+    completeTrade(bot, { [entry.sku]: delta });
+    expect(changed).not.toHaveBeenCalled();
+    expect(prices.getPrice({ priceKey: entry.sku }).getJSON()).toEqual(before);
 });
 
 it('imports live Unusuals but preserves manually disabled entries and overrides', async () => {
     const { prices, quote, onPrice } = socketFixture();
-    const manual = Entry.fromData({ ...data, enabled: false, autoprice: false, max: 4, buyOnBackpack: false }, schema);
+    const manual = Entry.fromData(
+        { ...data, enabled: false, autoprice: false, max: 4, intent: 0, buyOnBackpack: false },
+        schema
+    );
     prices.setNewPricelist({ [sku]: manual });
     await prices.setupPricelist();
     onPrice({ ...quote, isBuying: true });
     expect(prices.getPrice({ priceKey: sku })).toBe(manual);
-    expect(manual).toMatchObject({ enabled: false, autoprice: false, max: 4, intent: 2, buyOnBackpack: false });
+    expect(manual).toMatchObject({ enabled: false, autoprice: false, max: 4, intent: 0, buyOnBackpack: false });
     const unusual = '30936;5;u267';
     onPrice({ ...quote, sku: unusual, isBuying: true });
-    expect(prices.getPrice({ priceKey: unusual })).toMatchObject({ intent: 0, canListBuy: true });
+    expect(prices.getPrice({ priceKey: unusual })).toMatchObject({ intent: 2, canListBuy: true });
 });
 
 it('does not backfill on startup or turn key rates and malformed messages into entries', async () => {
@@ -188,6 +250,7 @@ it('does not backfill on startup or turn key rates and malformed messages into e
     onPrice({ ...quote, buy: null });
     onPrice({ ...quote, sell: { metal: 'invalid' } });
     onPrice({ ...quote, buy: { metal: -1 } });
+    onPrice({ ...quote, sell: quote.buy });
     expect(prices.getLength).toBe(1);
     onPrice({ ...quote, isBuying: undefined });
     expect(prices.getPrice({ priceKey: sku }).canListBuy).toBe(false);

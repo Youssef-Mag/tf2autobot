@@ -669,6 +669,24 @@ export default class Pricelist extends EventEmitter {
         }
     }
 
+    bankReceivedItem(priceKey: string): void {
+        const current = this.getPrice({ priceKey, onlyEnabled: true });
+        if (current?.intent !== 0) {
+            return;
+        }
+
+        // Buy-only entries can have an unusable sell price. Validate before enabling sales.
+        const entry = current.clone();
+        entry.intent = Entry.defaults.intent;
+        try {
+            this.validatePrices(entry, PricelistChangedSource.Other);
+        } catch (err) {
+            log.warn(`Keeping ${priceKey} buy-only after receipt`, err);
+            return;
+        }
+        this.insertEntry(entry, true);
+    }
+
     async updatePrice({
         priceKey,
         entryData,
@@ -1213,7 +1231,6 @@ export default class Pricelist extends EventEmitter {
             entry = this.prepareNewEntry({
                 ...Entry.defaults,
                 sku,
-                intent: 0,
                 autoprice: true,
                 // An initial quote can arrive before Squeak has evaluated the market.
                 isBuying: quote.isBuying ?? false,
