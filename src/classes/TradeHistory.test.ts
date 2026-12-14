@@ -1,0 +1,136 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { existsSync, mkdtempSync, readdirSync, rmdirSync, unlinkSync } from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
+import { Collection, MongoClient } from 'mongodb';
+import TradeOfferManager, { TradeOffer } from '@tf2autobot/tradeoffer-manager';
+import type Bot from './Bot';
+import { DEFAULTS } from './Options';
+import { tradeDocuments } from './MyHandler/offer/accepted/tradeDocuments';
+import TradeHistory from './TradeHistory';
+
+vi.mock('../lib/logger', () => ({ default: { debug: vi.fn(), warn: vi.fn() } }));
+
+const hat = '30936;5;u267';
+const states = TradeOfferManager.ETradeOfferState as unknown as Record<string, number>;
+const taunt = '1196;6';
+const acceptedAt = new Date('2026-12-15T00:00:00Z');
+const bot = {
+    manager: { steamID: { getSteamID64: () => '100' } },
+    pricelist: { getPrice: () => ({ sku: taunt }), getKeyPrice: { metal: 90 } },
+    schemaManager: { schema: {} },
+    options: DEFAULTS
+} as unknown as Bot;
+
+function trade() {
+    const data = {
+        handledByUs: true,
+        dict: { our: { '12345': 1, '5021;6': 1 }, their: { [hat]: 2, '5002;6': 1 } },
+        prices: {
+            '12345': { sell: { keys: 1, metal: 5 } },
+            '30936;5': { buy: { keys: 1, metal: 3 } }
+        },
+        value: { rate: 60, our: { total: 1125 }, their: { total: 1143 } }
+    };
+    const offer = {
+        id: '123',
+        tradeID: '456',
+        updated: acceptedAt,
+        state: states.Accepted,
+        partner: { getSteamID64: () => '200' },
+        itemsToGive: [],
+        itemsToReceive: ['13', '14'].map(assetid => ({
+            assetid,
+            market_hash_name: 'Unusual Burning Beanie',
+            getSKU: () => ({ sku: hat, isPainted: false })
+        })),
+        data: () => data
+    } as unknown as TradeOffer;
+    return { data, offer };
+}
+
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+});
+
+it('records one row per unit from the bot perspective using the offer rate and prices', () => {
+    const { offer } = trade();
+    const docs = tradeDocuments(bot, offer);
+    expect(docs).toHaveLength(3);
+    expect(docs.map(d => [d.type, d.sku, d.assetId, d.priceRef])).toEqual([
+        ['buy', hat, '13', 63],
+        ['buy', hat, '14', 63],
+        ['sell', taunt, '12345', 65]
+    ]);
+    expect(docs[0]).toMatchObject({
+        acceptedAt,
+        offerId: '123',
+        tradeId: '456',
+        botSteamId: '100',
+        partnerSteamId: '200',
+        keyRate: 60,
+        price: { keys: 1, metal: 3 },
+        offerTotalsScrap: { our: 1125, their: 1143 }
+    });
+    expect(new Set(docs.map(d => d._id)).size).toBe(3);
+    expect(tradeDocuments(bot, offer)).toEqual(docs);
+});
+
+it('waits for escrow release and ignores declined, unmanaged and one-sided offers', () => {
+    const { data, offer } = trade();
+    for (const state of ['InEscrow', 'Declined', 'Active']) {
+        offer.state = states[state];
+        expect(tradeDocuments(bot, offer)).toEqual([]);
+    }
+    offer.state = states.Accepted;
+    expect(tradeDocuments(bot, offer)).toHaveLength(3);
+    data.handledByUs = false;
+    expect(tradeDocuments(bot, offer)).toEqual([]);
+    data.handledByUs = true;
+    data.dict.our = {} as typeof data.dict.our;
+    expect(tradeDocuments(bot, offer)).toEqual([]);
+});
+
+it('logs keys sold for metal when keys are the priced item', () => {
+    const { offer } = trade();
+    const data = {
+        handledByUs: true,
+        dict: { our: { '5021;6': 1 }, their: { '5002;6': 61 } },
+        prices: { '5021;6': { sell: { keys: 0, metal: 61 } } }
+    };
+    offer.data = () => data;
+    expect(tradeDocuments(bot, offer)).toMatchObject([{ type: 'sell', sku: '5021;6', priceRef: 61 }]);
+});
+
+it('restores pending writes after restart and upserts by stable ID', async () => {
+    vi.stubEnv('MONGODB_URI', 'mongodb://127.0.0.1:1/tester');
+    const directory = mkdtempSync(path.join(tmpdir(), 'tf2-trades-'));
+    const file = path.join(directory, 'pending-trades.json');
+    const docs = tradeDocuments(bot, trade().offer);
+    const write = vi
+        .spyOn(Collection.prototype, 'bulkWrite')
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue(undefined);
+    const db = vi.spyOn(MongoClient.prototype, 'db');
+    const first = new TradeHistory(directory);
+    const restarted = new TradeHistory(directory);
+    try {
+        await first.save(docs);
+        await first.close();
+        expect(existsSync(file)).toBe(true);
+        await restarted.save();
+        expect(existsSync(file)).toBe(false);
+        expect(db).toHaveBeenCalledWith('tester');
+        expect(write).toHaveBeenCalledTimes(2);
+        const operations = docs.map(doc => ({
+            updateOne: { filter: { _id: doc._id }, update: { $setOnInsert: doc }, upsert: true }
+        }));
+        expect(write.mock.calls[1][0]).toEqual(operations);
+        expect(write.mock.calls[1][0]).toEqual(write.mock.calls[0][0]);
+    } finally {
+        await restarted.close();
+        for (const name of readdirSync(directory)) unlinkSync(path.join(directory, name));
+        rmdirSync(directory);
+    }
+});
