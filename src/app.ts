@@ -33,6 +33,8 @@ if (process.env.BOT_VERSION !== pjson.version) {
     process.exit(1);
 }
 
+// MongoDB's Timeout extends Promise. Load it before Bluebird replaces the native constructor.
+import 'mongodb';
 import 'bluebird-global';
 
 import dotenv from 'dotenv';
