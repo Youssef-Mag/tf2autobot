@@ -47,7 +47,9 @@ Pending offers, gifts and payment currency are excluded. A key traded for metal 
 
 ## Backpack.tf buy orders
 
-With Squeak configured as the custom pricer and the socket enabled, the first valid live price event for a missing SKU adds it to the bot's pricelist. New Unusual and non-Unusual entries are enabled and autopriced with bank intent (`intent=2`), min 0, max 1 and `buyOnBackpack=auto`. The bot can buy one when empty and sell it when stocked. A paused or pending quote adds the entry immediately. A backpack.tf buy order waits for `isBuying=true` and the usual trading checks.
+With a custom pricer and the socket enabled, the bot keeps automatic entries only while buying is active (`isBuying=true`) or the bot has tradable stock for that SKU. New entries use bank intent (`intent=2`), min 0, max 1 and `buyOnBackpack=auto`. The bot skips paused or pending quotes for empty items and removes entries when buying pauses without stock or the last copy sells while paused. A later eligible quote can add the item again.
+
+Startup cleans the saved pricelist after refreshing buying flags. Manual prices, disabled entries, explicit backpack.tf overrides, asset-specific entries and key settings retain their existing handling.
 
 Startup price lists do not import missing items. Live updates preserve existing intents. When a completed trade increases stock for an enabled buy-only SKU, the bot switches it to bank if its sell price exceeds its buy price. This preserves its prices, stock limits and backpack.tf override. Keys, metal, weapons used as currency and items held for high value keep their existing handling.
 

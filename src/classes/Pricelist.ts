@@ -605,18 +605,31 @@ export default class Pricelist extends EventEmitter {
     }): Promise<Entry> {
         const entry = this.prepareNewEntry(entryData);
 
-        if (isBulk && pricerItems !== null && this.transformedPricelistForBulk === undefined) {
-            this.transformedPricelistForBulk = Pricelist.transformPricesFromPricer(pricerItems);
+        await this.loadAndValidatePrice(entry, src, isBulk, pricerItems, isLast);
+        if (!this.shouldKeepPrice(entry)) {
+            throw new Error('Buying is inactive and there is no tradable stock for this item');
         }
-
-        await this.validateEntry(entry, src, isBulk);
         this.insertEntry(entry, emitChange);
-
-        if (isBulk && isLast) {
-            this.transformedPricelistForBulk = undefined;
-        }
-
         return entry;
+    }
+
+    private async loadAndValidatePrice(
+        entry: Entry,
+        src: PricelistChangedSource,
+        isBulk: boolean,
+        pricerItems: Item[],
+        isLast: boolean
+    ): Promise<void> {
+        try {
+            if (isBulk && pricerItems !== null && this.transformedPricelistForBulk === undefined) {
+                this.transformedPricelistForBulk = Pricelist.transformPricesFromPricer(pricerItems);
+            }
+            await this.validateEntry(entry, src, isBulk);
+        } finally {
+            if (isBulk && isLast) {
+                this.transformedPricelistForBulk = undefined;
+            }
+        }
     }
 
     private prepareNewEntry(entryData: EntryData): Entry {
@@ -667,6 +680,44 @@ export default class Pricelist extends EventEmitter {
         if (isAssetid) {
             this.cacheAssetidInPricelist();
         }
+    }
+
+    private stock(priceKey: string): number {
+        return this.bot.inventoryManager.getInventory.getAmount({
+            priceKey,
+            includeNonNormalized: false,
+            tradableOnly: true
+        });
+    }
+
+    private needsQuote(sku: string, buying: boolean, stock?: number): boolean {
+        return buying === true || (stock ?? this.stock(sku)) > 0;
+    }
+
+    shouldKeepPrice(entry: Entry, stock?: number): boolean {
+        // Removing an explicit disable or override would undo it on the next live quote.
+        if (
+            !this.isUseCustomPricer ||
+            !entry.autoprice ||
+            !entry.enabled ||
+            entry.buyOnBackpack !== 'auto' ||
+            entry.id ||
+            entry.sku === '5021;6'
+        ) {
+            return true;
+        }
+        return this.needsQuote(entry.sku, entry.isBuying && entry.canListBuy, stock);
+    }
+
+    private prunePrices(): boolean {
+        let changed = false;
+        for (const sku of Object.keys(this.prices)) {
+            if (!this.shouldKeepPrice(this.prices[sku])) {
+                delete this.prices[sku];
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     bankReceivedItem(priceKey: string): void {
@@ -735,11 +786,11 @@ export default class Pricelist extends EventEmitter {
             this.schema
         );
 
-        if (isBulk && pricerItems !== null && this.transformedPricelistForBulk === undefined) {
-            this.transformedPricelistForBulk = Pricelist.transformPricesFromPricer(pricerItems);
+        await this.loadAndValidatePrice(entry, src, isBulk, pricerItems, isLast);
+        if (!this.shouldKeepPrice(entry)) {
+            await this.removePrice(priceKey, emitChange);
+            return entry;
         }
-
-        await this.validateEntry(entry, src, isBulk);
 
         // Update to new price
         this.prices[priceKey] = entry;
@@ -748,16 +799,13 @@ export default class Pricelist extends EventEmitter {
             this.priceChanged(priceKey, entry);
         }
 
-        if (isBulk && isLast) {
-            this.transformedPricelistForBulk = undefined;
-        }
-
         return entry;
     }
 
     setNewPricelist(newEntry: PricesObject): void {
         this.prices = newEntry;
-        this.emit('pricelist', newEntry);
+        this.prunePrices();
+        this.emit('pricelist', this.prices);
     }
 
     removeAll(): void {
@@ -960,13 +1008,9 @@ export default class Pricelist extends EventEmitter {
                     return;
                 }
 
-                return this.updateOldPrices(old)
-                    .then(() => {
-                        log.debug('Done update old prices...');
-                    })
-                    .catch(err => {
-                        log.error('Error on updateOldPrices:', err);
-                    });
+                return this.updateOldPrices(old).catch(err => {
+                    log.error('Error on updateOldPrices:', err);
+                });
             })
             .catch(err => {
                 log.error('❌ Unable to get key prices: ', err);
@@ -974,6 +1018,12 @@ export default class Pricelist extends EventEmitter {
                 this.useTemporaryKeyPrices(entryKey);
 
                 return;
+            })
+            .then(pricesChanged => {
+                // Reconcile cached entries after the latest buying states are known.
+                if ((this.isUseCustomPricer && this.prunePrices()) || pricesChanged) {
+                    this.emit('pricelist', this.prices);
+                }
             });
     }
 
@@ -1076,17 +1126,15 @@ export default class Pricelist extends EventEmitter {
             });
     }
 
-    private updateOldPrices(old: PricesObject): Promise<void> {
+    private updateOldPrices(old: PricesObject): Promise<boolean> {
         log.debug('Getting pricelist...');
 
         return this.priceSource.getPricelist().then(pricelist => {
             log.debug('Got pricelist');
 
-            const transformedPrices = Pricelist.transformPricesFromPricer(pricelist.items);
+            const transformedPrices = Pricelist.transformPricesFromPricer(pricelist.items, this.prices);
 
             let pricesChanged = false;
-
-            const inventory = this.bot.inventoryManager.getInventory;
 
             // Go through our pricelist
             const ppu = this.options.pricelist.partialPriceUpdate;
@@ -1128,12 +1176,7 @@ export default class Pricelist extends EventEmitter {
                     const currBuyingValue = currPrice.buy.toValue(keyPrice);
                     const currSellingValue = currPrice.sell.toValue(keyPrice);
 
-                    const isInStock =
-                        inventory.getAmount({
-                            priceKey: sku,
-                            includeNonNormalized: false,
-                            tradableOnly: true
-                        }) > 0;
+                    const isInStock = this.stock(sku) > 0;
                     const isNotExceedThreshold = newestPrice.time - currPrice.time < ppu.thresholdInSeconds;
                     const isNotExcluded = !excludedSKU.includes(sku);
                     const maxIsOne = currPrice.max === 1;
@@ -1185,9 +1228,7 @@ export default class Pricelist extends EventEmitter {
                 }
             }
 
-            if (pricesChanged) {
-                this.emit('pricelist', this.prices);
-            }
+            return pricesChanged;
         });
     }
 
@@ -1222,7 +1263,11 @@ export default class Pricelist extends EventEmitter {
     }
 
     private addLiveItem(sku: string, quote: GetItemPriceResponse): void {
-        if (!this.isUseCustomPricer || (quote.source !== 'bptf' && typeof quote.isBuying !== 'boolean')) {
+        if (
+            !this.isUseCustomPricer ||
+            (quote.source !== 'bptf' && typeof quote.isBuying !== 'boolean') ||
+            !this.needsQuote(sku, quote.isBuying)
+        ) {
             return;
         }
 
@@ -1232,14 +1277,13 @@ export default class Pricelist extends EventEmitter {
                 ...Entry.defaults,
                 sku,
                 autoprice: true,
-                // An initial quote can arrive before Squeak has evaluated the market.
                 isBuying: quote.isBuying ?? false,
                 buy: quote.buy?.toJSON(),
                 sell: quote.sell?.toJSON()
             });
             this.validatePrices(entry, PricelistChangedSource.Other);
         } catch (err) {
-            log.warn(`Skipping invalid Squeak item ${sku}`, err);
+            log.warn(`Skipping invalid live price for ${sku}`, err);
             return;
         }
         entry.time = quote.time;
@@ -1331,6 +1375,13 @@ export default class Pricelist extends EventEmitter {
         }
 
         if (match !== null && match.autoprice) {
+            const buyingStateChanged = match.updateBuyingState(data.isBuying);
+            const currentStock = this.stock(match.sku);
+            if (!this.shouldKeepPrice(match, currentStock)) {
+                void this.removePrice(standardizeSku, true);
+                return;
+            }
+
             const oldPrice = {
                 buy: new Currencies(match.buy),
                 sell: new Currencies(match.sell)
@@ -1345,7 +1396,6 @@ export default class Pricelist extends EventEmitter {
             const buyChangesValue = Math.round(newBuyValue - oldBuyValue);
             const sellChangesValue = Math.round(newSellValue - oldSellValue);
 
-            const buyingStateChanged = match.updateBuyingState(data.isBuying);
             if (buyChangesValue === 0 && sellChangesValue === 0) {
                 if (buyingStateChanged) {
                     this.priceChanged(match.sku, match);
@@ -1357,12 +1407,6 @@ export default class Pricelist extends EventEmitter {
             log.debug('Received price update from PriceDB:', data);
 
             let pricesChanged = false;
-            const currentStock = this.bot.inventoryManager.getInventory.getAmount({
-                priceKey: match.sku,
-                includeNonNormalized: false,
-                tradableOnly: true
-            });
-
             const ppu = opt.pricelist.partialPriceUpdate;
             const isInStock = currentStock > 0;
             const isNotExceedThreshold = data.time - match.time < ppu.thresholdInSeconds;
@@ -1513,9 +1557,12 @@ export default class Pricelist extends EventEmitter {
         return prices;
     }
 
-    static transformPricesFromPricer(prices: Item[]): { [p: string]: Item } {
+    static transformPricesFromPricer(prices: Item[], existing?: PricesObject): { [p: string]: Item } {
         return prices.reduce((obj, i) => {
             const standardizeSku = SKU.fromObject(SKU.fromString(i.sku));
+            if (existing && !existing[standardizeSku]?.autoprice) {
+                return obj;
+            }
             i.sku = standardizeSku;
             obj[standardizeSku] = i;
             return obj;
