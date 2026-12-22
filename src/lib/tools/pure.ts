@@ -2,6 +2,14 @@ import Currencies from '@tf2autobot/tf2-currencies';
 import pluralize from 'pluralize';
 import Bot from '../../classes/Bot';
 
+export function valueInScrap(sku: string, keyPriceScrap: number): number {
+    if (sku === '5021;6') return keyPriceScrap;
+    if (sku === '5002;6') return 9;
+    if (sku === '5001;6') return 3;
+    if (sku === '5000;6') return 1;
+    return 0;
+}
+
 export function stock(bot: Bot): string[] {
     const pureStock: string[] = [];
     const pure = currPure(bot);

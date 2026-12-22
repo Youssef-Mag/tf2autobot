@@ -740,13 +740,6 @@ export default class Trades {
                             : "Your offer contains wrong value. You've probably made a few mistakes, here's the correct offer."
                     );
 
-                    function getPureValue(sku: PureSKU) {
-                        if (sku === '5021;6') return keyPriceScrap;
-                        const pures: PureSKU[] = ['5000;6', '5001;6', '5002;6'];
-                        const index = pures.indexOf(sku);
-                        return index === -1 ? 0 : Math.pow(3, index);
-                    }
-
                     let lockKeys = false;
                     function calculate(
                         sku: PureSKU,
@@ -754,7 +747,7 @@ export default class Trades {
                         increaseDifference: boolean,
                         overpay?: boolean
                     ) {
-                        const value = getPureValue(sku);
+                        const value = t.pure.valueInScrap(sku, keyPriceScrap);
                         if (!value) return 0;
                         if (possibleKeyTrade && sku == '5021;6') {
                             const ret =
@@ -808,7 +801,7 @@ export default class Trades {
                                 amount *
                                 (possibleKeyTrade && sku == '5021;6' && side == 'Their'
                                     ? Currencies.toScrap(prices['5021;6'].buy.metal)
-                                    : getPureValue(sku));
+                                    : t.pure.valueInScrap(sku, keyPriceScrap));
                         }
 
                         dataDict[whichSide][sku] ??= 0;
@@ -944,8 +937,8 @@ export default class Trades {
 
                                         if (assetKey == '5021;6')
                                             keyDifference += dataDict[side][assetKey] * (side == 'our' ? 1 : -1);
-                                        // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
-                                        if (!dataDict[side][assetKey] || getPureValue(assetKey as any) !== 0) return 0;
+                                        if (!dataDict[side][assetKey] || t.pure.valueInScrap(assetKey, keyPriceScrap))
+                                            return 0;
 
                                         possibleKeyTrade = false; //Offer contains something other than pures
 
