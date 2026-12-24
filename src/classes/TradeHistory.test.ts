@@ -20,6 +20,8 @@ const bot = {
     manager: { steamID: { getSteamID64: () => '100' } },
     pricelist: { getPrice: () => ({ sku: taunt }), getKeyPrice: { metal: 90 } },
     schemaManager: { schema: {} },
+    craftWeapons: ['13;6'],
+    uncraftWeapons: [],
     options: DEFAULTS
 } as unknown as Bot;
 
@@ -98,10 +100,80 @@ it('logs keys sold for metal when keys are the priced item', () => {
     const data = {
         handledByUs: true,
         dict: { our: { '5021;6': 1 }, their: { '5002;6': 61 } },
-        prices: { '5021;6': { sell: { keys: 0, metal: 61 } } }
+        prices: { '5021;6': { sell: { keys: 0, metal: 59 } } }
     };
     offer.data = () => data;
     expect(tradeDocuments(bot, offer)).toMatchObject([{ type: 'sell', sku: '5021;6', priceRef: 61 }]);
+});
+
+it('records the net payment on a force-accepted buy instead of the 0.11 ref quote', () => {
+    const { offer } = trade();
+    const data = {
+        handledByUs: true,
+        action: { action: 'accept', reason: 'MANUAL-FORCE' },
+        dict: { our: { '5021;6': 2, '5002;6': 7, '5001;6': 1 }, their: { [hat]: 1, '5002;6': 2 } },
+        prices: { '30936;5': { buy: { keys: 0, metal: 0.11 } } },
+        value: { rate: 60, our: { total: 1146 }, their: { total: 19 } }
+    };
+    offer.data = () => data;
+    expect(tradeDocuments(bot, offer)).toMatchObject([
+        {
+            type: 'buy',
+            sku: hat,
+            price: { keys: 2, metal: 5.33 },
+            priceRef: 125.33,
+            keyRate: 60,
+            offerTotalsScrap: { our: 1146, their: 19 }
+        }
+    ]);
+    expect(data.prices['30936;5'].buy.metal).toBe(0.11);
+});
+
+it('records actual proceeds on an asset sale and subtracts change from a key', () => {
+    const { offer } = trade();
+    offer.data = () => ({
+        handledByUs: true,
+        dict: { our: { '12345': 1, '5002;6': 3 }, their: { '5021;6': 1 } },
+        prices: { '12345': { sell: { keys: 0, metal: 55 } } },
+        value: { rate: 60 }
+    });
+    expect(tradeDocuments(bot, offer)).toMatchObject([
+        { type: 'sell', assetId: '12345', price: { keys: 0, metal: 57 }, priceRef: 57 }
+    ]);
+});
+
+it('splits one payment across copies without losing the last half scrap', () => {
+    const { offer } = trade();
+    offer.data = () => ({
+        handledByUs: true,
+        dict: { our: { '5002;6': 1, '5000;6': 1 }, their: { [taunt]: 3 } },
+        prices: { [taunt]: { buy: { keys: 0, metal: 0.11 } } }
+    });
+    expect(tradeDocuments(bot, offer).map(d => d.priceRef)).toEqual([0.38, 0.33, 0.38]);
+});
+
+it('counts unquoted currency weapons as half scrap and keeps the actual metal payment', () => {
+    const { offer } = trade();
+    offer.data = () => ({
+        handledByUs: true,
+        dict: { our: { '5002;6': 65, '13;6': 1 }, their: { [taunt]: 1 } },
+        prices: { [taunt]: { buy: { keys: 1, metal: 0 } } },
+        value: { rate: 60 }
+    });
+    expect(tradeDocuments(bot, offer)).toMatchObject([{ price: { keys: 0, metal: 65.05 }, priceRef: 65.05 }]);
+});
+
+it('apportions a bundle payment by quoted value and keeps unpriced items from distorting it', () => {
+    const { offer } = trade();
+    const data = {
+        handledByUs: true,
+        dict: { our: { '5002;6': 15 }, their: { [taunt]: 1, [hat]: 1 } },
+        prices: { [taunt]: { buy: { metal: 2 } }, [hat]: { buy: { metal: 4 } } }
+    };
+    offer.data = () => data;
+    expect(tradeDocuments(bot, offer).map(d => d.priceRef)).toEqual([5, 10]);
+    data.dict.their['999;6'] = 1;
+    expect(tradeDocuments(bot, offer).map(d => d.priceRef)).toEqual([2, 4]);
 });
 
 it('restores pending writes after restart and upserts by stable ID', async () => {

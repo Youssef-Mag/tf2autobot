@@ -41,7 +41,9 @@ Please refer to the [wiki](https://github.com/idinium96/tf2autobot/wiki) for gui
 
 TF2Autobot writes one document per priced item in a completed trade to `tester.trades`. Set `MONGODB_URI` in the bot's environment if MongoDB is on a different host. The default is `mongodb://127.0.0.1:27017/tester`. The account needs read and write access to `tester`.
 
-`type` is `buy` for items received by the bot and `sell` for items given. Each document includes the SKU, asset ID when available, bot and partner Steam IDs, offer and trade IDs, acceptance time, and the offer's unit price in keys and metal. `priceRef` uses the recorded key rate. Overpayment is reflected in `offerTotalsScrap` for the whole offer, so count those totals only once per offer.
+`type` is `buy` for items received by the bot and `sell` for items given. Each document includes the SKU, asset ID when available, bot and partner Steam IDs, offer and trade IDs, acceptance time, and the unit price in keys and metal. `priceRef` uses the recorded key rate.
+
+For purchases and sales paid in currency, including force-accepted offers, the bot records the actual payment after change. It splits payment across items in proportion to their quotes, rounding to half scrap while preserving the total. The bot keeps the original quotes for item swaps or incomplete payment data. `offerTotalsScrap` retains the original offer valuations for comparison.
 
 Pending offers, gifts and payment currency are excluded. A key traded for metal counts as an item when it has its own quote. Trades on hold are recorded upon release. The bot retries failed writes from `files/<account>/pending-trades.json` and uses a stable document ID to prevent duplicate records.
 

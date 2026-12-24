@@ -4,6 +4,7 @@ import Bot from '../../../Bot';
 import Inventory from '../../../Inventory';
 import Pricelist from '../../../Pricelist';
 import log from '../../../../lib/logger';
+import { valueInScrap } from '../../../../lib/tools/pure';
 
 export interface TradeDocument {
     _id: string;
@@ -21,8 +22,7 @@ export interface TradeDocument {
     offerTotalsScrap: { our: number; their: number };
 }
 
-// Accepted offers can lack item descriptions. The saved item counts and quotes
-// remain authoritative even when an individual asset cannot be identified.
+// Accepted offers can lack item descriptions. The saved counts still identify the trade.
 function offerAssets(bot: Bot, offer: TradeOffer, side: 'our' | 'their', data: OfferData) {
     const assets = new Map<string, string[]>();
     for (const item of side === 'our' ? offer.itemsToGive : offer.itemsToReceive) {
@@ -40,6 +40,44 @@ function offerAssets(bot: Bot, offer: TradeOffer, side: 'our' | 'their', data: O
         }
     }
     return assets;
+}
+
+function currencyValue(bot: Bot, sku: string, keyScrap: number): number {
+    const pure = valueInScrap(sku, keyScrap);
+    if (pure) return pure;
+    const weapons = bot.options.miscSettings.weaponsAsCurrency;
+    if (
+        weapons.enable &&
+        (bot.craftWeapons?.includes(sku) || (weapons.withUncraft && bot.uncraftWeapons?.includes(sku)))
+    ) {
+        return 0.5;
+    }
+    return 0;
+}
+
+// Only a one-way purchase or sale has a payment attributable to the priced items.
+function applyPayment(documents: TradeDocument[], paid: number, keysPaid: number, keyScrap: number): void {
+    if (!documents.length || documents.some(doc => doc.type !== documents[0].type)) return;
+    const direction = documents[0].type === 'buy' ? 1 : -1;
+    const payment = paid * direction;
+    if (payment <= 0 || !Number.isFinite(payment)) return;
+
+    const weights = documents.map(doc => Currencies.toScrap(doc.priceRef));
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    let keysLeft = Math.max(0, keysPaid * direction);
+    let cumulative = 0;
+    let allocated = 0;
+    documents.forEach((doc, index) => {
+        // Round cumulative shares to half scrap so even indivisible payments sum exactly.
+        cumulative += total ? weights[index] : 1;
+        const share = Math.round((payment * 2 * cumulative) / (total || documents.length)) / 2;
+        const scrap = share - allocated;
+        allocated = share;
+        const keys = keyScrap > 0 ? Math.min(keysLeft, Math.floor(scrap / keyScrap)) : 0;
+        keysLeft -= keys;
+        doc.price = { keys, metal: Currencies.toRefined(scrap - keys * keyScrap) };
+        doc.priceRef = Currencies.toRefined(scrap);
+    });
 }
 
 export function tradeDocuments(bot: Bot, offer: TradeOffer): TradeDocument[] {
@@ -64,15 +102,28 @@ export function tradeDocuments(bot: Bot, offer: TradeOffer): TradeDocument[] {
     const partnerSteamId = offer.partner.getSteamID64();
     const acceptedAt = offer.updated ?? new Date(data.finishTimestamp ?? Date.now());
     const keyRate = data.value?.rate ?? bot.pricelist.getKeyPrice.metal;
+    const keyScrap = Currencies.toScrap(keyRate);
     const offerTotalsScrap = { our: data.value?.our?.total, their: data.value?.their?.total };
     const documents: TradeDocument[] = [];
+    let paid = 0;
+    let keysPaid = 0;
+    let complete = true;
     for (const side of ['their', 'our'] as const) {
         const type = side === 'their' ? 'buy' : 'sell';
         const assets = offerAssets(bot, offer, side, data);
         for (const [priceKey, count] of Object.entries(data.dict[side])) {
+            if (!Number.isSafeInteger(count) || count < 1) {
+                if (count !== 0) complete = false;
+                continue;
+            }
             // Payment currencies have no item quote. Keys traded for metal do.
             const quote = data.prices[priceKey] ?? data.prices[Pricelist.genericSku(priceKey)];
-            if (!quote?.[type] || !Number.isSafeInteger(count) || count < 1) {
+            if (!quote?.[type]) {
+                const value = currencyValue(bot, priceKey, keyScrap);
+                if (!value) complete = false;
+                const amount = side === 'our' ? count : -count;
+                paid += amount * value;
+                if (priceKey === '5021;6') keysPaid += amount;
                 continue;
             }
             const price = new Currencies(quote[type]);
@@ -98,5 +149,6 @@ export function tradeDocuments(bot: Bot, offer: TradeOffer): TradeDocument[] {
             }
         }
     }
+    if (complete) applyPayment(documents, paid, keysPaid, keyScrap);
     return documents;
 }
