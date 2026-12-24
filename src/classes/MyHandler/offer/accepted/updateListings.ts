@@ -154,6 +154,7 @@ export default function updateListings(
 
         const isAutoaddInvalidItems =
             opt.pricelist.autoAddInvalidItems.enable &&
+            amount > 0 &&
             common2 &&
             priceKey !== '5021;6' && // not Mann Co. Supply Crate Key
             addInvalidUnusual &&
@@ -171,10 +172,10 @@ export default function updateListings(
             amount < 1 && // current stock
             isNotPureOrWeapons;
 
-        const isAutoRemoveIntentSell =
-            opt.pricelist.autoRemoveIntentSell.enable &&
+        const isAutoRemove =
             existsInPricelist &&
-            priceListEntry.intent === 1 &&
+            ((opt.pricelist.autoRemoveIntentSell.enable && priceListEntry.intent === 1) ||
+                (diff[priceKey] < 0 && !bot.pricelist.shouldKeepPrice(priceListEntry, amount))) &&
             (opt.autokeys.enable ? priceKey !== '5021;6' : true) && // not Mann Co. Supply Crate Key if Autokeys enabled
             common3;
 
@@ -513,9 +514,7 @@ export default function updateListings(
                     if (isPricecheckRequestEnabled) addToQ(priceKey, isNotPure, existsInPricelist);
                 });
             //
-        } else if (isAutoRemoveIntentSell) {
-            // If "automatic remove items with intent=sell" enabled and it's in the pricelist and no more stock,
-            // then remove the item entry from pricelist.
+        } else if (isAutoRemove) {
             bot.pricelist
                 .removePrice(priceKey, true)
                 .then(() => {
